@@ -24,6 +24,8 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.security.Signature;
@@ -149,6 +151,8 @@ public final class Updater {
         b.show();
     }
 
+    public interface Prog { void on(int pct, long got, long total); }
+
     public static void download(final Activity act, final Info info, final boolean force) {
         final AlertDialog dlg = new AlertDialog.Builder(act)
                 .setTitle("正在下载更新").setMessage("0%").setCancelable(false).create();
@@ -161,34 +165,17 @@ public final class Updater {
             for (String url : urls) {
                 try {
                     if (out.exists() && !out.delete()) { /* ignore */ }
-                    Request req = new Request.Builder().url(url).build();
-                    try (Response r = HTTP.newCall(req).execute()) {
-                        if (!r.isSuccessful() || r.body() == null) throw new Exception("HTTP " + r.code());
-                        long total = r.body().contentLength() > 0 ? r.body().contentLength() : info.size;
-                        InputStream in = r.body().byteStream();
-                        FileOutputStream fo = new FileOutputStream(out);
-                        MessageDigest md = MessageDigest.getInstance("SHA-256");
-                        byte[] buf = new byte[65536];
-                        long got = 0;
-                        int n, last = -1;
-                        while ((n = in.read(buf)) > 0) {
-                            fo.write(buf, 0, n);
-                            md.update(buf, 0, n);
-                            got += n;
-                            if (total > 0) {
-                                int pct = (int) (got * 100 / total);
-                                if (pct != last) {
-                                    last = pct;
-                                    final int p = pct;
-                                    final long g = got, t = total;
-                                    UI.post(() -> dlg.setMessage(p + "%  " + (g >> 20) + "MB / " + (t >> 20) + "MB"));
-                                }
-                            }
+                    Prog cb = (p, g, t) -> UI.post(() ->
+                            dlg.setMessage(p + "%  " + (g >> 20) + "MB / " + (t >> 20) + "MB"));
+                    if (info.size > (8L << 20)) {
+                        try {
+                            rangedDownload(url, out, info.size, 6, cb);
+                        } catch (Throwable te) {
+                            singleDownload(url, out, info.size, cb);   // 服务端不支持 Range 时退回
                         }
-                        fo.close();
-                        in.close();
+                    } else {
+                        singleDownload(url, out, info.size, cb);
                     }
-                    // 重新算一遍实际文件的哈希，避免流内 md 与实际写盘不一致
                     String hex = sha256File(out);
                     if (!info.sha256.isEmpty() && !hex.equalsIgnoreCase(info.sha256)) {
                         out.delete();
@@ -209,6 +196,84 @@ public final class Updater {
                                 (d, w) -> { if (force) act.finishAffinity(); }).show();
             });
         }).start();
+    }
+
+    /** 多线程 Range 下载：单连接被限速时通常快 3~8 倍 */
+    private static void rangedDownload(String url, File out, long total, int threads, Prog cb) throws Exception {
+        long chunk = Math.max(1L << 20, total / threads);
+        java.util.List<long[]> ranges = new java.util.ArrayList<>();
+        for (long s = 0; s < total; s += chunk) ranges.add(new long[]{s, Math.min(s + chunk - 1, total - 1)});
+        final byte[][] parts = new byte[ranges.size()][];
+        java.util.concurrent.ExecutorService ex =
+                java.util.concurrent.Executors.newFixedThreadPool(Math.min(threads, ranges.size()));
+        final java.util.concurrent.atomic.AtomicLong done = new java.util.concurrent.atomic.AtomicLong();
+        java.util.List<java.util.concurrent.Future<?>> fs = new java.util.ArrayList<>();
+        for (int i = 0; i < ranges.size(); i++) {
+            final int idx = i;
+            final long a = ranges.get(i)[0], b = ranges.get(i)[1];
+            fs.add(ex.submit(() -> {
+                byte[] buf = fetchRange(url, a, b);
+                parts[idx] = buf;
+                long d = done.addAndGet(buf.length);
+                if (cb != null) cb.on((int) (d * 100 / total), d, total);
+            }));
+        }
+        ex.shutdown();
+        for (java.util.concurrent.Future<?> f : fs) f.get();
+        try (FileOutputStream fo = new FileOutputStream(out)) {
+            for (byte[] p : parts) fo.write(p);
+        }
+    }
+
+    private static byte[] fetchRange(String url, long start, long end) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(30000);
+                c.setRequestProperty("Range", "bytes=" + start + "-" + end);
+                c.setRequestProperty("user-agent", "zd-client/20103");
+                if (c.getResponseCode() != 206) throw new Exception("服务端不支持 Range: " + c.getResponseCode());
+                int want = (int) (end - start + 1);
+                byte[] buf = new byte[want];
+                InputStream in = c.getInputStream();
+                int off = 0, n;
+                while (off < want && (n = in.read(buf, off, want - off)) > 0) off += n;
+                in.close();
+                if (off != want) throw new Exception("短读 " + off + "/" + want);
+                return buf;
+            } catch (Exception e) {
+                last = e;
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }
+        throw last == null ? new Exception("分片失败") : last;
+    }
+
+    private static void singleDownload(String url, File out, long knownSize, Prog cb) throws Exception {
+        Request req = new Request.Builder().url(url).build();
+        try (Response r = HTTP.newCall(req).execute()) {
+            if (!r.isSuccessful() || r.body() == null) throw new Exception("HTTP " + r.code());
+            long total = r.body().contentLength() > 0 ? r.body().contentLength() : knownSize;
+            InputStream in = r.body().byteStream();
+            FileOutputStream fo = new FileOutputStream(out);
+            byte[] buf = new byte[65536];
+            long got = 0;
+            int n, lastPct = -1;
+            while ((n = in.read(buf)) > 0) {
+                fo.write(buf, 0, n);
+                got += n;
+                if (total > 0) {
+                    int pct = (int) (got * 100 / total);
+                    if (pct != lastPct) { lastPct = pct; if (cb != null) cb.on(pct, got, total); }
+                }
+            }
+            fo.close();
+            in.close();
+        }
     }
 
     private static String sha256File(File f) {

@@ -50,28 +50,75 @@ def sha256_file(p):
     return h.hexdigest()
 
 
-def download(url_or_list, dst, want_sha="", size=0):
+def _probe_size(url, timeout=15):
+    req = urllib.request.Request(url, method="HEAD", headers=UA)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return int(r.headers.get("content-length") or 0)
+    except Exception:
+        return 0
+
+
+def _fetch_range(url, start, end, retries=3):
+    """取 [start,end] 字节，失败重试"""
+    last = None
+    for _ in range(retries):
+        try:
+            req = urllib.request.Request(url, headers={**UA, "range": "bytes=%d-%d" % (start, end)})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                buf = bytearray()
+                while len(buf) < end - start + 1:
+                    b = r.read(262144)
+                    if not b:
+                        break
+                    buf += b
+                if len(buf) == end - start + 1:
+                    return bytes(buf)
+                last = "短读 %d/%d" % (len(buf), end - start + 1)
+        except Exception as e:
+            last = e
+    raise RuntimeError("分片失败 %d-%d: %s" % (start, end, last))
+
+
+def _ranged(url, dst, total, threads=8):
+    """多线程 Range 下载：单连接被限速时通常能快 3-8 倍"""
+    import concurrent.futures as cf
+    chunk = max(1 << 20, total // threads)
+    ranges = []
+    s = 0
+    while s < total:
+        e = min(s + chunk - 1, total - 1)
+        ranges.append((s, e))
+        s = e + 1
+    parts = {}
+    done = 0
+    with cf.ThreadPoolExecutor(max_workers=threads) as ex:
+        futs = {ex.submit(_fetch_range, url, a, b): (a, b) for a, b in ranges}
+        for f in cf.as_completed(futs):
+            a, b = futs[f]
+            parts[a] = f.result()
+            done += b - a + 1
+            print("\r下载中 %3d%%  %d/%d MB" % (done * 100 // total, done >> 20, total >> 20), end="")
+    print()
+    with open(dst, "wb") as f:
+        for a in sorted(parts):
+            f.write(parts[a])
+
+
+def download(url_or_list, dst, want_sha="", size=0, threads=8):
     urls = url_or_list if isinstance(url_or_list, list) else [url_or_list]
     last = None
     for url in [u for u in urls if u]:
         try:
-            req = urllib.request.Request(url, headers=UA)
-            with urllib.request.urlopen(req, timeout=120) as r, open(dst, "wb") as f:
-                total = int(r.headers.get("content-length") or size or 0)
-                got = 0
-                pct_last = -1
-                while True:
-                    b = r.read(1 << 16)
-                    if not b:
-                        break
-                    f.write(b)
-                    got += len(b)
-                    if total:
-                        pct = got * 100 // total
-                        if pct != pct_last:
-                            pct_last = pct
-                            print("\r下载中 %3d%%  %d/%d MB" % (pct, got >> 20, total >> 20), end="")
-            print()
+            total = size or _probe_size(url)
+            if total and total > (8 << 20) and threads > 1:
+                try:
+                    _ranged(url, dst, total, threads)
+                except Exception as e:
+                    print("\n分片失败，退回单连接：", e)
+                    _single(url, dst, total, size)
+            else:
+                _single(url, dst, total, size)
             if want_sha and sha256_file(dst).lower() != want_sha.lower():
                 os.remove(dst)
                 raise RuntimeError("sha256 不匹配")
@@ -81,6 +128,26 @@ def download(url_or_list, dst, want_sha="", size=0):
             print("源失败 %s → %s" % (url[:60], e))
             continue
     raise RuntimeError("所有下载源都失败：%s" % last)
+
+
+def _single(url, dst, total=0, size=0):
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=120) as r, open(dst, "wb") as f:
+        total = total or int(r.headers.get("content-length") or size or 0)
+        got = 0
+        pct_last = -1
+        while True:
+            b = r.read(1 << 16)
+            if not b:
+                break
+            f.write(b)
+            got += len(b)
+            if total:
+                pct = got * 100 // total
+                if pct != pct_last:
+                    pct_last = pct
+                    print("\r下载中 %3d%%  %d/%d MB" % (pct, got >> 20, total >> 20), end="")
+    print()
 
 
 def apply_and_restart(new_file, target_exe):
