@@ -22,7 +22,7 @@ import time
 import urllib.error
 import urllib.request
 
-API = "http://192.168.181.215:8787"
+API = "https://breakable-blackbird-d2bx6586d54e-1550993840.ap-shanghai.app.tcloudbase.com"
 APP_SECRET = "4a2e1f0b16a6eb7be79a81b512005b82d2ad96c439201fc22893e006ba20de23"
 ED_PUB_RAW_B64 = "NdYKIM+l/BHtGYuYleklf5ZL8qIfajXHGfSrlRdRgKM="
 VERSION = 20103

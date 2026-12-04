@@ -16,7 +16,7 @@ import sys
 import tempfile
 import urllib.request
 
-WORKER = "https://zd-license.YOUR-NAME.workers.dev"
+WORKER = "https://breakable-blackbird-d2bx6586d54e-1550993840.ap-shanghai.app.tcloudbase.com"
 # 国内优先：Gitee raw 比 GitHub raw 快几个数量级；把 OWNER/REPO 换成你的 Gitee 仓库
 GITEE = "https://gitee.com/OWNER/REPO/raw/main/update.json"
 RAW = "https://raw.githubusercontent.com/yjy110627/zd-license/main/update.json"

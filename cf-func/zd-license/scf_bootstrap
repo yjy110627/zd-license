@@ -1,0 +1,5 @@
+#!/bin/bash
+for N in /var/lang/node24/bin/node /var/lang/node/bin/node /usr/local/bin/node; do
+  if [ -x "$N" ]; then exec "$N" index.js; fi
+done
+exec node index.js

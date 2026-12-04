@@ -1,0 +1,6 @@
+{
+  "name": "zd-license",
+  "version": "1.0.0",
+  "description": "zd-license CloudBase HTTP function",
+  "main": "index.js"
+}

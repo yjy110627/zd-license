@@ -19,3 +19,5 @@ server-py/*.db-shm
 server-py/public/
 server-py/test_public/
 server-py/test_zd.db*
+cloudbase/环境变量.txt
+cloudbase/zd-license.zip

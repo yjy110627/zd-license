@@ -43,9 +43,10 @@ class LocalStore:
 
 class CosStore:
     """状态存成一个 JSON 对象，体积几 KB，读写走内网，几十毫秒"""
-    def __init__(self, secret_id, secret_key, region, bucket, key="zd-license/state.json"):
+    def __init__(self, secret_id, secret_key, region, bucket, key="zd-license/state.json", token=None):
         from qcloud_cos import CosConfig, CosS3Client
-        cfg = CosConfig(Region=region, SecretId=secret_id, SecretKey=secret_key, Scheme="https")
+        cfg = CosConfig(Region=region, SecretId=secret_id, SecretKey=secret_key,
+                        Token=token or None, Scheme="https")
         self.c = CosS3Client(cfg)
         self.bucket = bucket
         self.key = key
@@ -75,6 +76,9 @@ class CosStore:
 def build_store(env):
     if env.get("ZD_STORE") == "local" or not env.get("COS_BUCKET"):
         return LocalStore(env.get("ZD_STATE_FILE", "/tmp/zd_state.json"))
-    return CosStore(env["COS_SECRET_ID"], env["COS_SECRET_KEY"],
-                    env.get("COS_REGION", "ap-shanghai"), env["COS_BUCKET"],
-                    env.get("COS_KEY", "zd-license/state.json"))
+    # 云函数运行时自带临时密钥（TENCENTCLOUD_SECRETID/KEY/TOKEN），不必再填 AK/SK
+    sid = env.get("COS_SECRET_ID") or env.get("TENCENTCLOUD_SECRETID", "")
+    skey = env.get("COS_SECRET_KEY") or env.get("TENCENTCLOUD_SECRETKEY", "")
+    tok = env.get("TENCENTCLOUD_SESSIONTOKEN") or env.get("COS_SESSION_TOKEN") or None
+    return CosStore(sid, skey, env.get("COS_REGION", "ap-shanghai"), env["COS_BUCKET"],
+                    env.get("COS_KEY", "zd-license/state.json"), tok)
