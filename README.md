@@ -1,0 +1,247 @@
+# zd-license · GitHub 托管的卡密/封禁服务
+
+代码在 GitHub，运行时在 Cloudflare（Workers + D1）。仓库本身仍是唯一事实来源：
+- `ban.txt` / `update.json` 自动回写，人可读、可 review、可回溯
+- 客户端断网时还能走 `raw.githubusercontent.com` 拿封禁快照
+
+```
+客户端 ──HTTPS(签名)──▶ Worker ──▶ D1(卡密/设备/封禁/令牌)
+                          └──回写──▶ GitHub repo (ban.txt, update.json)
+```
+
+## 目录
+
+| 路径 | 作用 |
+|---|---|
+| `src/index.ts` | 全部接口：激活 / 心跳 / 管理 / 封禁镜像 |
+| `src/crypto.ts` | ZD 卡密位布局（与 `卡密工具.py`、APK 内 PayLicense 完全一致） |
+| `schema.sql` | D1 建表 |
+| `wrangler.toml` | Worker 配置 |
+| `tools/genkeys.py` | 生成 Ed25519 密钥对 + 三个随机串 |
+| `tools/zdadmin.py` | 出卡 / 封禁 / 解封 / 解绑 / 查询 / 统计 / 推送更新 |
+| `client/LicenseGate.java` | Android 客户端（离线宽限 + 票据验签 + 封禁自锁） |
+| `client/zd_license.py` | Python 客户端（PC 工具用） |
+| `.github/workflows/deploy.yml` | push 即部署 |
+
+## Token 在哪里拿（两把，各一次）
+
+### 1) GitHub Token —— 建仓/推送/发版用
+
+1. 打开 <https://github.com/settings/tokens>（登录后右上角头像 → Settings → 左下 Developer settings → Personal access tokens → Tokens (classic)）
+2. 右上 **Generate new token** → **Generate new token (classic)**
+3. Note 填 `zd-release`，Expiration 选 90 days
+4. 勾选权限：**`repo`**（整块打勾）、**`workflow`**、`read:org` 可不勾
+5. 拉到底 **Generate token** → 复制 `ghp_` 开头那一串（只显示一次，关页面就没了）
+6. 校验：
+   ```bash
+   python tools/zdrelease.py check --token ghp_xxx --repo yjy110627/zd-license
+   ```
+   输出 `账号: yjy110627 / 权限范围: repo, workflow` 就对了
+
+Fine-grained 令牌（可选，更安全）：Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token → Repository access 选 `Only select repositories` → 勾目标仓库 → Permissions 里 **Contents: Read and write**、**Administration: Read and write**（建仓用）、**Workflows: Read and write**。
+
+### 2) Cloudflare Token —— 部署 Worker 用
+
+1. 打开 <https://dash.cloudflare.com/profile/api-tokens>
+2. **Create Token** → 最下面 **Create Custom Token**
+3. Permissions 三行：
+   - `Account` · `Workers Scripts` · `Edit`
+   - `Account` · `D1` · `Edit`
+   - `Account` · `Account Settings` · `Read`
+4. Account Resources 选自己的账号 → Continue → Create Token → 复制
+5. Account ID 在 <https://dash.cloudflare.com> → Workers & Pages → 右栏 **Account ID**
+
+拿到后不需要交给我，本机执行：
+
+```bash
+set CLOUDFLARE_API_TOKEN=cf_xxx
+set CLOUDFLARE_ACCOUNT_ID=xxxx
+npx wrangler deploy
+```
+
+## 部署（10 步，约 20 分钟）
+
+```bash
+# 1 建仓 + 推送（git 不通也能用，走 Git Data API）
+python tools/zdrelease.py bootstrap --token %GH_TOKEN% --repo yjy110627/zd-license --dir .
+#    或双击 一键上线.bat 按提示粘贴 token
+
+# 2 装 wrangler 并登录
+npm i -g wrangler@3
+wrangler login
+
+# 3 建库，把输出的 database_id 填进 wrangler.toml
+wrangler d1 create zd-license
+
+# 4 建表
+wrangler d1 execute zd-license --remote --file=./schema.sql
+
+# 5 生成密钥（记下输出）
+python tools/genkeys.py
+
+# 6 写密钥
+wrangler secret put ED_PRIV_PKCS8
+wrangler secret put LICENSE_HMAC_KEY     # 必须等于卡密工具里的 KEY
+wrangler secret put APP_SECRET
+wrangler secret put ADMIN_TOKEN
+wrangler secret put GH_TOKEN             # 细粒度 PAT，仅本仓库 Contents: RW
+
+# 7 部署
+wrangler deploy
+# 记下 https://zd-license.<你的子域>.workers.dev
+
+# 8 自检
+curl https://zd-license.<子域>.workers.dev/v1/ping
+
+# 9 出 10 张 30 天通用卡
+export ZD_API=https://zd-license.<子域>.workers.dev
+export ZD_TOKEN=<ADMIN_TOKEN>
+python tools/zdadmin.py gen --days 30 --count 10 --csv 卡密.csv
+
+# 10 封一台设备（客户端 30 分钟内自锁）
+python tools/zdadmin.py ban --device 422A603F5F7DD368 --reason 共享账号
+```
+
+CI 部署：仓库 Settings → Secrets 加 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`，之后 push 自动 `migrate + deploy`。
+
+## 接口
+
+### POST /v1/activate
+
+请求：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| code | string | 19 位卡密，服务端会去横线、归一化 I/L→1、O→0 |
+| device | string | 16 位大写设备号 |
+| ver | int | versionCode |
+| ts | long | 毫秒时间戳，服务端容差 ±10 分钟 |
+| nonce | string | 随机 hex ≥16 位，10 分钟内不可重复 |
+| sig | string | `HMAC-SHA256(APP_SECRET, "activate\n{code}\n{device}\n{ver}\n{ts}\n{nonce}")` |
+
+成功：
+
+```json
+{"ok":true,"code":"ZD-00F0010000-RPE5KGH","exp":1769875199999,
+ "token":"<48 hex>","device":"422A603F5F7DD368","srv":1767200000000,
+ "plan":30,"sig":"<ed25519 hex>"}
+```
+
+失败 `e` 取值：`BAD_SIG` `BAD_TS` `REPLAY` `RATE` `BAD_DEVICE` `BAD_CODE` `DEV_MISMATCH` `CODE_USED` `EXPIRED` `BANNED`。
+
+### POST /v1/heartbeat
+
+同结构，签名首字段换 `heartbeat`，第二字段为 `token`。成功返回 `exp`、`srv`、`update`、`sig`。
+
+### POST /v1/admin（Bearer ADMIN_TOKEN）
+
+| op | 参数 | 作用 |
+|---|---|---|
+| gen | count, days, device, note | 批量出卡，返回明文码 |
+| ban / unban | scope=device\|code\|ip, value, reason | 封 / 解 |
+| bind / unbind | code, device | 改绑 / 清绑 |
+| lookup | q | 卡或设备全量信息 + 封禁记录 |
+| stats | — | 库存 / 激活 / 设备 / 封禁 / 24h 心跳 |
+| setupdate | versionCode, versionName, minVersionCode, force, url, note | 强更配置，自动写 update.json |
+
+## 响应签名（防中间人伪造）
+
+服务端用 Ed25519 私钥签固定串，客户端用内置公钥验：
+
+- 激活：`A1|code|device|exp|token|srv`
+- 心跳：`H1|code|device|exp|srv|ok`
+
+私钥永不进客户端，抓到流量也改不出合法响应。
+
+## 断网与时钟
+
+| 场景 | 行为 |
+|---|---|
+| 首次激活无网 | 拒，必须联网一次 |
+| 已激活断网 | 本地票据 + 48h 宽限放行 |
+| 超过 48h 无网 | 要求联网，否则锁 |
+| 时钟回拨 >10 分钟 | 强制联网，防"改时间续命" |
+| 服务端返回 BANNED | 清 token 与票据，写 banned 标记，功能全锁 |
+
+## 封禁链路（端到端）
+
+1. 管理端 `zdadmin.py ban --device ...` → `bans` 表 + `devices.status='banned'`
+2. 客户端下一次心跳（≤30 分钟）→ `e=BANNED`
+3. 客户端清票据、置 banned、拦在启动页
+4. Worker `ctx.waitUntil(mirror())` 把全量封禁写回仓库 `ban.txt`
+5. 断网机器可读 `https://raw.githubusercontent.com/<owner>/zd-license/main/ban.txt` 兜底
+
+## 与现有卡密工具的兼容
+
+- 位布局、HMAC key、tag 截断方式完全一致：同样参数在 Node / Python 两侧产出逐字符相同的码
+- 未入库的离线码在 `ALLOW_LEGACY=1` 时可直接激活（自动落 `legacy` 记录），老卡不用重发
+- 关掉 `ALLOW_LEGACY` 后只认库里出过的码，防止用旧注册机批量造卡
+
+## 在线更新（GitHub Release 当 CDN）
+
+三层通道，客户端按序回退：
+
+| 顺序 | 地址 | 特点 |
+|---|---|---|
+| 1 | `https://<worker>/v1/update` | Ed25519 签名，可强更、可即时改配置，5 分钟生效 |
+| 2 | `https://raw.githubusercontent.com/<owner>/zd-license/main/update.json` | CDN 直读，Worker 挂了也能更 |
+| 3 | 本地缓存 | 全断网时按上次结果决定是否放行 |
+
+`update.json` 字段：
+
+| 字段 | 说明 |
+|---|---|
+| versionCode | 整数，唯一比较依据 |
+| versionName | 展示用 |
+| minVersionCode | 低于此值强制更新 |
+| force | 全员强更 |
+| url | Release 资产直链 |
+| size | 字节数，用于进度条 |
+| sha256 | 包哈希，客户端下载后强校验，不一致删包 |
+| note | 更新说明 |
+| pubMs | 发布时间戳，防回滚判断 |
+
+发版一条命令（自动建 Release、传 APK、改 update.json、同步 Worker）：
+
+```bash
+set GH_TOKEN=ghp_xxxx          # Fine-grained: Contents RW + Releases RW
+python tools/zdrelease.py release ^
+  --token %GH_TOKEN% --repo yjy110627/zd-license ^
+  --apk "仓鼠·2.01.04_付费版.apk" --version-code 20104 --version-name 2.01.04 ^
+  --note "修复跑步判定" --force ^
+  --worker https://zd-license.<子域>.workers.dev --admin <ADMIN_TOKEN>
+```
+
+或双击 `发布更新.bat`，按提示填四个值。
+
+客户端接入：
+
+- Android：启动页 `Updater.Info i = Updater.fetch(this);` → `if (Updater.mustUpdate(i, BuildConfig.VERSION_CODE)) Updater.prompt(this, i, VERSION_CODE, true);` 否则正常进主界面，后台提示。安装需在 `AndroidManifest.xml` 注册 `androidx.core.content.FileProvider`，`res/xml/file_paths.xml` 放开 `<cache-path name="apk" path="."/>`。
+- PC：`from zd_update import check_and_update; check_and_update(20103)`，强更时它会下载→校验→bat 延迟替换→重启。
+
+回滚：把 `update.json` 的 versionCode 改回旧值并提交即可，客户端只认"比当前大"，不会降级骚扰；要强制降级就发一个 versionCode 更大的包。
+
+## 成本
+
+| 项 | 免费额度 | 够多少 |
+|---|---|---|
+| Workers | 10 万请求/天 | 3 万台设备 × 每 30 分钟心跳 ≈ 4.8 万 |
+| D1 | 500 万读/天、10 万写/天 | 心跳写约 10 万台次 |
+| GitHub | 私有库免费 | 镜像回写每分钟 ≤ 数次 |
+
+超出后 Workers $5/月，D1 $5/月起。
+
+## 已知绕过面（上线前必须清楚）
+
+1. `APP_SECRET` 在 APK 里，反编译可得 → 只能挡脚本小子，真正判定必须在服务端（本方案已如此）
+2. 请求签名不防重放到自定义服务端，`nonce` 表已挡同码重放
+3. 客户端可被 patch 跳过校验 → 关键功能（数据接口、题库、路线）也要带 token 鉴权，而不是只在 UI 层拦
+4. 建议加固：APK 签名校验 + `SafetyNet/PlayIntegrity` 可选 + 资源加密；`system_server` 级 hook 不在本方案覆盖范围
+
+## 常见坑
+
+- `LICENSE_HMAC_KEY` 必须和 `卡密工具.py` 中的 `KEY` 逐字节相同，否则老卡全废
+- `ED_PUB_RAW_B64` 是 32 字节裸公钥，不是 PEM、不是 PKCS8
+- Android 12 及以下 JCA 没有 Ed25519，必须带 BouncyCastle，否则全部票据验签失败
+- 设备号算法一旦上线就不能改，改了等于全量解绑
+- `wrangler d1 execute` 走 `--remote`，不加只改本地

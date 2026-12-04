@@ -1,0 +1,25 @@
+name = "zd-license"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+# 1) wrangler d1 create zd-license  然后把 database_id 填进来
+[[d1_databases]]
+binding = "DB"
+database_name = "zd-license"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[vars]
+GH_REPO = "yjy110627/zd-ban"
+ALLOW_LEGACY = "1"
+SKEW_MS = "600000"
+
+# 密钥不要写在这里，用：
+#   wrangler secret put LICENSE_HMAC_KEY
+#   wrangler secret put APP_SECRET
+#   wrangler secret put ADMIN_TOKEN
+#   wrangler secret put ED_PRIV_PKCS8
+#   wrangler secret put GH_TOKEN
+
+[observability]
+enabled = true

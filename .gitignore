@@ -1,0 +1,11 @@
+node_modules/
+.wrangler/
+dist/
+*.log
+卡密.csv
+封禁包/
+*.idsig
+.DS_Store
+__pycache__/
+*.pyc
+.secrets
