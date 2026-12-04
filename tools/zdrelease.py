@@ -88,6 +88,8 @@ def collect(root):
         for fn in filenames:
             if fn in SKIP_FILE or os.path.splitext(fn)[1].lower() in SKIP_EXT:
                 continue
+            if fn.startswith("卡密") and fn.lower().endswith(".csv"):
+                continue
             full = os.path.join(dirpath, fn)
             rel = os.path.relpath(full, root).replace("\\", "/")
             out.append((rel, full))
