@@ -38,7 +38,12 @@ import okhttp3.Response;
 public final class Updater {
 
     public static final String WORKER = LicenseGate.API;                  // 复用同一域名
-    public static final String RAW = "https://raw.githubusercontent.com/yjy110627/zd-license/main/update.json";
+    // 国内优先：Gitee raw 通常比 GitHub raw 快；Worker 挂了还有两条兜底
+    public static final String[] RAW_SOURCES = {
+            "https://gitee.com/OWNER/REPO/raw/main/update.json",
+            "https://raw.githubusercontent.com/yjy110627/zd-license/main/update.json",
+    };
+    public static final String RAW = RAW_SOURCES[0];
     public static final String ED_PUB_RAW_B64 = LicenseGate.ED_PUB_RAW_B64;
 
     private static final OkHttpClient HTTP = new OkHttpClient();
@@ -83,16 +88,19 @@ public final class Updater {
     }
 
     private static Info tryRaw() {
-        try {
-            Request req = new Request.Builder().url(RAW + "?t=" + (System.currentTimeMillis() / 60000))
-                    .header("cache-control", "no-cache").build();
-            try (Response r = HTTP.newCall(req).execute()) {
-                String s = r.body() == null ? "" : r.body().string();
-                return parse(new JSONObject(s));
+        for (String url : RAW_SOURCES) {
+            try {
+                Request req = new Request.Builder().url(url + "?t=" + (System.currentTimeMillis() / 60000))
+                        .header("cache-control", "no-cache").build();
+                try (Response r = HTTP.newCall(req).execute()) {
+                    String s = r.body() == null ? "" : r.body().string();
+                    JSONObject u = new JSONObject(s);
+                    if (u.optInt("versionCode", 0) > 0) return parse(u);
+                }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable t) {
-            return null;
         }
+        return null;
     }
 
     private static Info parse(JSONObject u) {

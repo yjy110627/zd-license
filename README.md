@@ -21,6 +21,9 @@
 | `tools/zdadmin.py` | 出卡 / 封禁 / 解封 / 解绑 / 查询 / 统计 / 推送更新 |
 | `client/LicenseGate.java` | Android 客户端（离线宽限 + 票据验签 + 封禁自锁） |
 | `client/zd_license.py` | Python 客户端（PC 工具用） |
+| `server-py/zd_server.py` | 自建服务端（零依赖，国内直连，接口与 Worker 版一致） |
+| `server-py/test_e2e.py` | 20 项端到端自测 |
+| `tools/gitee_release.py` | Gitee 发版 + update.json |
 | `.github/workflows/deploy.yml` | push 即部署 |
 
 ## Token 在哪里拿（两把，各一次）
@@ -220,6 +223,44 @@ python tools/zdrelease.py release ^
 - PC：`from zd_update import check_and_update; check_and_update(20103)`，强更时它会下载→校验→bat 延迟替换→重启。
 
 回滚：把 `update.json` 的 versionCode 改回旧值并提交即可，客户端只认"比当前大"，不会降级骚扰；要强制降级就发一个 versionCode 更大的包。
+
+## 国内部署（GitHub 打不开 / Cloudflare 太慢时）
+
+三块可以拆开换，互不影响：
+
+| 块 | 选项 A（境外） | 选项 B（国内直连） | 换的时候改哪里 |
+|---|---|---|---|
+| 授权服务 | Cloudflare Worker + D1 | `server-py/zd_server.py` 自建，单文件零依赖 | 客户端 `API` 常量 |
+| 更新元数据 | `<worker>/v1/update` | Gitee raw `gitee.com/<owner>/<repo>/raw/main/update.json` | `Updater.RAW_SOURCES` / `zd_update.SOURCES` |
+| APK 分发 | GitHub Release | Gitee Release 附件 / 阿里云 OSS / 腾讯云 COS | update.json 里的 `url` |
+
+自建服务三步：
+
+```bash
+cd server-py
+pip install cryptography
+python run.py 8787          # 首次生成 zd.env，控制台打印客户端公钥/管理口令
+python test_e2e.py          # 20 项自测，全 PASS 再上线
+```
+
+Gitee 当更新通道：
+
+```bash
+set GITEE_TOKEN=xxxx        # gitee.com → 设置 → 私人令牌，勾 projects
+python tools/gitee_release.py init    --owner <你的Gitee名> --repo zd-update
+python tools/gitee_release.py release --owner <你的Gitee名> --repo zd-update ^
+  --apk "仓鼠·2.01.04_付费版.apk" --version-code 20104 --version-name 2.01.04 --note "修复判定"
+```
+
+客户端只需要改一处，回退顺序自动生效：
+
+```python
+SOURCES = ["https://lic.你的域名.com/v1/update",
+           "https://gitee.com/<owner>/zd-update/raw/main/update.json",
+           "https://raw.githubusercontent.com/yjy110627/zd-license/main/update.json"]
+```
+
+完全离线也不怕：`server-py/public/ban.txt` 与 `update.json` 由服务自动落盘，Nginx 挂 `/files/` 静态目录就能给客户端兜底，不依赖任何第三方。
 
 ## 成本
 

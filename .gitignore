@@ -9,3 +9,11 @@ dist/
 __pycache__/
 *.pyc
 .secrets
+# 自建服务：密钥与数据库绝不入库
+server-py/zd.env
+server-py/*.db
+server-py/*.db-wal
+server-py/*.db-shm
+server-py/public/
+server-py/test_public/
+server-py/test_zd.db*

@@ -17,7 +17,10 @@ import tempfile
 import urllib.request
 
 WORKER = "https://zd-license.YOUR-NAME.workers.dev"
+# 国内优先：Gitee raw 比 GitHub raw 快几个数量级；把 OWNER/REPO 换成你的 Gitee 仓库
+GITEE = "https://gitee.com/OWNER/REPO/raw/main/update.json"
 RAW = "https://raw.githubusercontent.com/yjy110627/zd-license/main/update.json"
+SOURCES = [WORKER + "/v1/update", GITEE, RAW]   # 按序回退，全挂了才算失败
 UA = {"user-agent": "zd-update/1.0"}
 
 
@@ -28,7 +31,7 @@ def _get(url, timeout=15):
 
 
 def fetch():
-    for url in (WORKER + "/v1/update", RAW):
+    for url in SOURCES:
         try:
             js = json.loads(_get(url).decode())
             u = js.get("update", js)

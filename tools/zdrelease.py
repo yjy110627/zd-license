@@ -76,9 +76,9 @@ def sha256_of(path):
     return h.hexdigest(), n
 
 
-SKIP_DIR = {".git", "node_modules", "dist", ".wrangler", "__pycache__", "封禁包"}
-SKIP_EXT = {".apk", ".idsig", ".zip", ".exe", ".log", ".pyc"}
-SKIP_FILE = {"卡密.csv", ".secrets"}
+SKIP_DIR = {".git", "node_modules", "dist", ".wrangler", "__pycache__", "封禁包", "public", "test_public"}
+SKIP_EXT = {".apk", ".idsig", ".zip", ".exe", ".log", ".pyc", ".db", ".db-wal", ".db-shm"}
+SKIP_FILE = {"卡密.csv", ".secrets", "zd.env"}
 
 
 def collect(root):
