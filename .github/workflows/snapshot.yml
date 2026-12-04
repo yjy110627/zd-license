@@ -6,7 +6,7 @@ name: snapshot
 
 on:
   schedule:
-    - cron: "7 * * * *"      # 每小时 07 分
+    - cron: "*/5 * * * *"    # 每 5 分钟刷新一次封禁/更新快照
   workflow_dispatch:
 
 permissions:

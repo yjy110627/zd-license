@@ -7,7 +7,7 @@ workers_dev = true
 [[d1_databases]]
 binding = "DB"
 database_name = "zd-license"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "33e952c9-992a-4080-b65d-67872d3b5fda"
 
 [vars]
 GH_REPO = "yjy110627/zd-license"

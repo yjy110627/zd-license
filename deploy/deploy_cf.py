@@ -17,6 +17,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -25,17 +26,25 @@ DB = "zd-license"
 TOML = os.path.join(ROOT, "wrangler.toml")
 
 
+NPX = shutil.which("npx") or shutil.which("npx.cmd") or "npx"
+
+
 def sh(args, env=None, capture=True, stdin=None):
+    """Windows 下 npx 是 .cmd，必须走 shell；统一用字符串命令"""
+    if isinstance(args, list):
+        cmd = " ".join(args)
+    else:
+        cmd = args
     e = dict(os.environ)
     if env:
         e.update(env)
-    p = subprocess.run(args, cwd=ROOT, env=e, capture_output=capture, text=True,
-                       input=stdin, shell=False)
+    p = subprocess.run(cmd, cwd=ROOT, env=e, capture_output=capture, text=True,
+                       input=stdin, shell=True)
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
 def wr(*args, env=None, stdin=None):
-    return sh(["npx", "--yes", "wrangler@3"] + list(args), env=env, stdin=stdin)
+    return sh([NPX, "--yes", "wrangler@3"] + list(args), env=env, stdin=stdin)
 
 
 def need(name):

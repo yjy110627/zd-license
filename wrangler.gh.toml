@@ -1,0 +1,15 @@
+name = "zd-license"
+main = "src/ghstore.ts"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+# 这一版不需要 D1：状态存在仓库 zd_state.json（见 src/ghstore.ts）
+# 只需要 Workers Scripts:Edit 权限即可部署
+
+[vars]
+GH_REPO = "yjy110627/zd-license"
+ALLOW_LEGACY = "1"
+SKEW_MS = "600000"
+
+[observability]
+enabled = true
