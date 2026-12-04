@@ -26,6 +26,40 @@
 | `tools/gitee_release.py` | Gitee 发版 + update.json |
 | `.github/workflows/deploy.yml` | push 即部署 |
 
+## 三种运行模式（按预算选）
+
+| 模式 | 年成本 | 激活 | 封禁生效 | 前提 |
+|---|---|---|---|---|
+| **A 离线卡密 + GitHub 快照** | **0 元** | 本地即时（卡密自验签） | 客户端下次启动 / 每 30 分钟拉一次快照 | 只要这个仓库 |
+| B 自建服务 `server-py` | 60–120 元 | 实时 | ≤30 分钟（心跳） | 一台 7×24 云主机 |
+| C Cloudflare Workers | 0 元 | 实时 | 实时 | CF 账号；大陆访问偶尔不稳 |
+
+### 模式 A：完全免费，不需要任何服务器
+
+卡密自带 HMAC 签名（到期日 + 流水号 + 设备指纹），本地就能验真；封禁靠仓库里的 `ban.txt` 快照。
+
+```bash
+# 客户端（PC）
+python client/offline_license.py ZD-00F0010000-RPE5KGH
+
+# 出卡：直接复用 卡密工具.py（同一个 KEY），或下面的在线版
+python tools/zdadmin.py gen --days 30 --count 10 --device 422A603F5F7DD368
+
+# 封禁 / 解封（写入仓库 ban.txt，客户端下次启动生效）
+set GH_TOKEN=ghp_xxx
+python tools/ban_push.py add --device 422A603F5F7DD368 --reason 共享账号
+python tools/ban_push.py add --code ZD-05QGFPS6DE-8QHTD6S --reason 退款
+python tools/ban_push.py del --device 422A603F5F7DD368
+python tools/ban_push.py list
+```
+
+Android 侧用 `client/OfflineGate.java`：`OfflineGate.get(ctx).check(输入)` → `Result{ok,banned,exp,msg}`，
+`local()` 给启动页做零网络快速判断。封禁快照缓存 30 分钟，拉不到用 7 天旧缓存，断网不影响已购用户。
+
+实测：本机拉 `ban.txt` 0.42s；验卡 7 项全过（通用码/本机码/他机码拒绝/过期/篡改/设备封禁/卡密封禁）。
+
+升级路径：以后想上实时服务，加个 `server-py` 或 Worker，客户端两套 Gate 并存，`LicenseGate` 在线、`OfflineGate` 兜底，代码不用重写。
+
 ## Token 在哪里拿（两把，各一次）
 
 ### 1) GitHub Token —— 建仓/推送/发版用
