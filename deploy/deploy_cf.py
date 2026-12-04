@@ -45,10 +45,41 @@ def need(name):
     return v
 
 
+def resolve_auth():
+    """支持两种鉴权：API Token（推荐）或 Global API Key + 邮箱（旧版，页面上的 API keys）"""
+    token = (os.environ.get("CF_TOKEN") or os.environ.get("CLOUDFLARE_API_TOKEN") or "").strip()
+    key = (os.environ.get("CF_KEY") or os.environ.get("CLOUDFLARE_API_KEY") or "").strip()
+    email = (os.environ.get("CF_EMAIL") or os.environ.get("CLOUDFLARE_EMAIL") or "").strip()
+    if token:
+        return {"CLOUDFLARE_API_TOKEN": token}, {"authorization": "Bearer " + token}
+    if key and email:
+        return ({"CLOUDFLARE_API_KEY": key, "CLOUDFLARE_EMAIL": email},
+                {"x-auth-email": email, "x-auth-key": key})
+    sys.exit("缺鉴权：CF_TOKEN，或 CF_KEY + CF_EMAIL（Global API Key 需要邮箱）")
+
+
+def detect_account(headers):
+    import urllib.request
+    req = urllib.request.Request("https://api.cloudflare.com/client/v4/accounts",
+                                 headers={**headers, "user-agent": "zd-deploy/1.0"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        js = json.loads(r.read().decode())
+    accs = js.get("result") or []
+    if not accs:
+        sys.exit("拿不到 Account ID，请手动设置 CF_ACCOUNT")
+    if len(accs) > 1:
+        print("发现多个账号，用第一个：", accs[0].get("name"))
+    return accs[0]["id"]
+
+
 def main():
-    token = need("CF_TOKEN")
-    account = need("CF_ACCOUNT")
-    env = {"CLOUDFLARE_API_TOKEN": token, "CLOUDFLARE_ACCOUNT_ID": account}
+    auth_env, headers = resolve_auth()
+    account = (os.environ.get("CF_ACCOUNT") or os.environ.get("CLOUDFLARE_ACCOUNT_ID") or "").strip()
+    env = dict(auth_env)
+    if not account:
+        account = detect_account(headers)
+        print("自动识别 Account ID:", account)
+    env["CLOUDFLARE_ACCOUNT_ID"] = account
 
     print("== 1/6 校验 token")
     code, out = wr("whoami", env=env)
