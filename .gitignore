@@ -3,6 +3,8 @@ node_modules/
 dist/
 *.log
 卡密*.csv
+在线卡*.csv
+*卡*.csv
 封禁包/
 *.idsig
 .DS_Store
