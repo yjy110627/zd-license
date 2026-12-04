@@ -176,7 +176,7 @@ def cmd_release(a):
     rid = rel["id"]
     print("Release #%s (%s)" % (rid, tag))
 
-    fname = os.path.basename(apk)
+    fname = a.asset_name or ("zd-%s.apk" % a.version_name)
     q = urllib.parse.quote(fname)
     with open(apk, "rb") as f:
         data = f.read()
@@ -284,6 +284,7 @@ def main():
     r.add_argument("--token", required=True)
     r.add_argument("--repo", required=True)
     r.add_argument("--apk", required=True)
+    r.add_argument("--asset-name", default="", help="Release 资产名，默认 zd-<versionName>.apk")
     r.add_argument("--version-code", type=int, required=True)
     r.add_argument("--version-name", required=True)
     r.add_argument("--min-version-code", type=int, default=0)

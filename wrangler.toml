@@ -10,7 +10,7 @@ database_name = "zd-license"
 database_id = "00000000-0000-0000-0000-000000000000"
 
 [vars]
-GH_REPO = "yjy110627/zd-ban"
+GH_REPO = "yjy110627/zd-license"
 ALLOW_LEGACY = "1"
 SKEW_MS = "600000"
 
