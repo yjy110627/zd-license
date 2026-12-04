@@ -296,6 +296,43 @@ SOURCES = ["https://lic.你的域名.com/v1/update",
 
 完全离线也不怕：`server-py/public/ban.txt` 与 `update.json` 由服务自动落盘，Nginx 挂 `/files/` 静态目录就能给客户端兜底，不依赖任何第三方。
 
+## 下载通道怎么选（APK 69MB）
+
+| 通道 | 国内速度 | 免费 | 直链稳定性 | 结论 |
+|---|---|---|---|---|
+| **Gitee Release** | 3–10 MB/s | 是，单文件 ≤100MB、仓库 500MB | 稳，个别网络要求登录 | **主通道** |
+| GitHub Release | 0.1–1 MB/s，偶断流 | 是 | 稳但慢 | 备通道 |
+| 腾讯云 COS / 阿里云 OSS | 10–50 MB/s（CDN） | 新用户有免费额度，之后约 0.5 元/GB | 最稳 | 用户上百再上 |
+| Cloudflare R2 | 1–3 MB/s，不稳 | 是（10GB + 零出口费） | 中 | 有 CF 域名时顺手 |
+| 蓝奏云 / 123 云盘 | 快 | 是 | 差（跳转页、防盗链） | 不能做自动更新 |
+| ghproxy 类公益加速 | 中 | 是 | 随时关停 | 只做临时应急 |
+
+客户端已支持多源：`update.json` 里 `urls` 数组按序回退，第一个失败自动切下一个。
+
+```json
+{
+  "versionCode": 20104,
+  "url": "https://gitee.com/<owner>/zd-update/releases/download/v2.01.04/zd-2.01.04.apk",
+  "urls": [
+    "https://gitee.com/<owner>/zd-update/releases/download/v2.01.04/zd-2.01.04.apk",
+    "https://github.com/yjy110627/zd-license/releases/download/v2.01.04/zd-2.01.04.apk"
+  ],
+  "size": 69579632,
+  "sha256": "…"
+}
+```
+
+发版时一条命令写全两个源：
+
+```bash
+python tools/gitee_release.py release --owner <Gitee名> --repo zd-update ^
+  --apk "仓鼠·2.01.04_付费版.apk" --version-code 20104 --version-name 2.01.04 ^
+  --note "修复判定" ^
+  --github-url "https://github.com/yjy110627/zd-license/releases/download/v2.01.04/zd-2.01.04.apk"
+```
+
+20 人量级流量估算：69MB × 20 ≈ 1.4GB，COS 约 1 元/次全量更新，Gitee 0 元。
+
 ## 成本
 
 | 项 | 免费额度 | 够多少 |

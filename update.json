@@ -7,5 +7,8 @@
   "size": 69579632,
   "sha256": "e51bbe5fc78baa942eb7a0f68d63be3a7595ee506d1bbc0eeac709e70d759bb0",
   "note": "初始版本：在线授权 + 设备封禁 + 在线更新通道",
-  "pubMs": 1796388739725
+  "pubMs": 1796388739725,
+  "urls": [
+    "https://github.com/yjy110627/zd-license/releases/download/v2.01.03/zd-2.01.03.apk"
+  ]
 }

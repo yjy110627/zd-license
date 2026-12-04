@@ -57,6 +57,7 @@ public final class Updater {
         public int minVersionCode;
         public boolean force;
         public String url = "";
+        public java.util.List<String> urls = new java.util.ArrayList<>();
         public long size;
         public String sha256 = "";
         public String note = "";
@@ -113,6 +114,15 @@ public final class Updater {
         i.size = u.optLong("size");
         i.sha256 = u.optString("sha256").toLowerCase();
         i.note = u.optString("note");
+        // urls 数组：Gitee 主 + GitHub 备，按序回退；兼容只有 url 的旧格式
+        if (!i.url.isEmpty()) i.urls.add(i.url);
+        org.json.JSONArray arr = u.optJSONArray("urls");
+        if (arr != null) {
+            for (int k = 0; k < arr.length(); k++) {
+                String s = arr.optString(k);
+                if (s != null && !s.isEmpty() && !i.urls.contains(s)) i.urls.add(s);
+            }
+        }
         return i;
     }
 
@@ -143,47 +153,76 @@ public final class Updater {
         final AlertDialog dlg = new AlertDialog.Builder(act)
                 .setTitle("正在下载更新").setMessage("0%").setCancelable(false).create();
         dlg.show();
+        final java.util.List<String> urls = info.urls.isEmpty()
+                ? java.util.Collections.singletonList(info.url) : info.urls;
         new Thread(() -> {
             File out = new File(act.getCacheDir(), "zd_update.apk");
-            try {
-                Request req = new Request.Builder().url(info.url).build();
-                try (Response r = HTTP.newCall(req).execute()) {
-                    if (!r.isSuccessful() || r.body() == null) throw new Exception("HTTP " + r.code());
-                    long total = r.body().contentLength() > 0 ? r.body().contentLength() : info.size;
-                    InputStream in = r.body().byteStream();
-                    FileOutputStream fo = new FileOutputStream(out);
-                    MessageDigest md = MessageDigest.getInstance("SHA-256");
-                    byte[] buf = new byte[65536];
-                    long got = 0;
-                    int n, last = -1;
-                    while ((n = in.read(buf)) > 0) {
-                        fo.write(buf, 0, n);
-                        md.update(buf, 0, n);
-                        got += n;
-                        if (total > 0) {
-                            int pct = (int) (got * 100 / total);
-                            if (pct != last) { last = pct; final int p = pct;
-                                UI.post(() -> dlg.setMessage(p + "%  " + (got >> 20) + "MB / " + (total >> 20) + "MB")); }
+            String lastErr = "没有可用下载源";
+            for (String url : urls) {
+                try {
+                    if (out.exists() && !out.delete()) { /* ignore */ }
+                    Request req = new Request.Builder().url(url).build();
+                    try (Response r = HTTP.newCall(req).execute()) {
+                        if (!r.isSuccessful() || r.body() == null) throw new Exception("HTTP " + r.code());
+                        long total = r.body().contentLength() > 0 ? r.body().contentLength() : info.size;
+                        InputStream in = r.body().byteStream();
+                        FileOutputStream fo = new FileOutputStream(out);
+                        MessageDigest md = MessageDigest.getInstance("SHA-256");
+                        byte[] buf = new byte[65536];
+                        long got = 0;
+                        int n, last = -1;
+                        while ((n = in.read(buf)) > 0) {
+                            fo.write(buf, 0, n);
+                            md.update(buf, 0, n);
+                            got += n;
+                            if (total > 0) {
+                                int pct = (int) (got * 100 / total);
+                                if (pct != last) {
+                                    last = pct;
+                                    final int p = pct;
+                                    final long g = got, t = total;
+                                    UI.post(() -> dlg.setMessage(p + "%  " + (g >> 20) + "MB / " + (t >> 20) + "MB"));
+                                }
+                            }
                         }
+                        fo.close();
+                        in.close();
                     }
-                    fo.close(); in.close();
-                    String hex = hex(md.digest());
+                    // 重新算一遍实际文件的哈希，避免流内 md 与实际写盘不一致
+                    String hex = sha256File(out);
                     if (!info.sha256.isEmpty() && !hex.equalsIgnoreCase(info.sha256)) {
                         out.delete();
-                        throw new Exception("sha256 不匹配，包被篡改或下载不完整");
+                        throw new Exception("sha256 不匹配");
                     }
                     UI.post(() -> { dlg.dismiss(); install(act, out); });
+                    return;
+                } catch (Throwable t) {
+                    lastErr = url + " → " + t.getMessage();
                 }
-            } catch (Throwable t) {
-                UI.post(() -> {
-                    dlg.dismiss();
-                    new AlertDialog.Builder(act).setTitle("更新失败").setMessage(String.valueOf(t.getMessage()))
-                            .setPositiveButton("重试", (d, w) -> download(act, info, force))
-                            .setNegativeButton(force ? "退出" : "取消",
-                                    (d, w) -> { if (force) act.finishAffinity(); }).show();
-                });
             }
+            final String msg = lastErr;
+            UI.post(() -> {
+                dlg.dismiss();
+                new AlertDialog.Builder(act).setTitle("更新失败").setMessage(msg)
+                        .setPositiveButton("重试", (d, w) -> download(act, info, force))
+                        .setNegativeButton(force ? "退出" : "取消",
+                                (d, w) -> { if (force) act.finishAffinity(); }).show();
+            });
         }).start();
+    }
+
+    private static String sha256File(File f) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            in.close();
+            return hex(md.digest());
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     private static void install(Activity act, File apk) {

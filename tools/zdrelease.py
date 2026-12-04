@@ -196,6 +196,7 @@ def cmd_release(a):
         "url": url,
         "size": size,
         "sha256": digest,
+        "urls": [url],
         "note": a.note or "",
         "pubMs": int(time.time() * 1000),
     }

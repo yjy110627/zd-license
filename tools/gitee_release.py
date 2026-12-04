@@ -126,7 +126,8 @@ def cmd_release(a):
     upd = {
         "versionCode": a.version_code, "versionName": a.version_name,
         "minVersionCode": a.min_version_code or a.version_code,
-        "force": bool(a.force), "url": url, "size": size, "sha256": digest,
+        "force": bool(a.force), "url": url, "urls": [url] + ([a.github_url] if a.github_url else []),
+        "size": size, "sha256": digest,
         "note": a.note or "", "pubMs": int(time.time() * 1000),
     }
     text = json.dumps(upd, ensure_ascii=False, indent=2) + "\n"
@@ -167,6 +168,7 @@ def main():
     s.add_argument("--asset-name", default="")
     s.add_argument("--note", default="")
     s.add_argument("--force", action="store_true")
+    s.add_argument("--github-url", default="", help="备用下载地址（GitHub Release 资产直链）")
     s.set_defaults(fn=cmd_release)
 
     s = sub.add_parser("update-json")
