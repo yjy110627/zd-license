@@ -1,0 +1,51 @@
+name: snapshot
+
+# 作用：每小时把线上授权服务的封禁名单与更新元数据写回仓库
+# 好处：GitHub 仓库始终是状态的只读快照，客户端断网/服务不可用时仍能读到
+# 不需要额外 secret，用内置 GITHUB_TOKEN 提交
+
+on:
+  schedule:
+    - cron: "7 * * * *"      # 每小时 07 分
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  snap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: pull snapshot
+        env:
+          API: ${{ vars.ZD_API }}          # 仓库 Settings → Variables 填 https://lic.你的域名.com
+        run: |
+          set -e
+          [ -z "$API" ] && echo "未配置 ZD_API，跳过" && exit 0
+          curl -fsS --max-time 20 "$API/v1/banlist" -o /tmp/ban.json || exit 0
+          curl -fsS --max-time 20 "$API/v1/update"  -o /tmp/upd.json || exit 0
+          python3 - <<'PY'
+          import json
+          b=json.load(open("/tmp/ban.json"))
+          lines=["# zd ban list (snapshot)"]
+          tag={"device":"D","code":"C","ip":"I"}
+          for x in b.get("list",[]):
+              lines.append("%s:%s" % (tag.get(x.get("scope"),"?"), x.get("value","")))
+          open("ban.txt","w",encoding="utf-8").write("\n".join(lines)+"\n")
+          u=json.load(open("/tmp/upd.json")).get("update",{})
+          if u.get("versionCode"):
+              open("update.json","w",encoding="utf-8").write(
+                  json.dumps(u,ensure_ascii=False,indent=2)+"\n")
+          PY
+
+      - name: commit if changed
+        run: |
+          git config user.name  "zd-snapshot"
+          git config user.email "zd-snapshot@users.noreply.github.com"
+          git add ban.txt update.json || true
+          if git diff --cached --quiet; then echo "无变化"; else
+            git commit -m "chore: snapshot $(date -u +%FT%TZ)"
+            git push
+          fi

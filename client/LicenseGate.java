@@ -41,9 +41,9 @@ import okhttp3.Response;
 public final class LicenseGate {
 
     // ====== 部署后改这三处 ======
-    public static final String API = "https://zd-license.YOUR-NAME.workers.dev";
-    public static final String APP_SECRET = "REPLACE_WITH_APP_SECRET";
-    public static final String ED_PUB_RAW_B64 = "REPLACE_WITH_ED_PUB_RAW_B64";
+    public static final String API = "http://192.168.181.215:8787";
+    public static final String APP_SECRET = "4a2e1f0b16a6eb7be79a81b512005b82d2ad96c439201fc22893e006ba20de23";
+    public static final String ED_PUB_RAW_B64 = "NdYKIM+l/BHtGYuYleklf5ZL8qIfajXHGfSrlRdRgKM=";
 
     // ====== 策略 ======
     public static final long OFFLINE_GRACE_MS = 48L * 3600_000L; // 断网宽限
